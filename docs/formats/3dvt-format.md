@@ -123,3 +123,100 @@ the largest mesh), the invariants hold across all parsed meshes:
 - Largest mesh (`athene`): 1,694 vertices, 2,373 faces.
 - 88 distinct named materials referenced across all meshes.
 - Zero out-of-range face indices across every mesh (not just the largest).
+
+## 3DX3 container framing
+
+`strata_akc_dump/threedvt.py` (`walk_container`) walks the three proprietary
+tour formats into a list of `Chunk(kind, start, end, raw)` whose `[start,end)`
+spans tile the whole file with no gaps or overlaps (verified by
+`coverage_ok`). This decodes **container framing only** — every byte is
+assigned to a region and classified as `record` / `bmp` / `zlib` / `trailer`;
+geometry is not yet interpreted.
+
+`kind` is one of `{"record", "bmp", "zlib", "trailer"}`. Despite the earlier
+probe notes, **no genuine embedded zlib streams or BMP images exist in this
+corpus**: every candidate `78 9c` byte pair fails the zlib FCHECK/CMF
+validation and every `BM` fails BITMAPFILEHEADER validation (they are
+incidental byte coincidences inside float/geometry data). `walk_container`
+validates both (`_find_zlib` checks `(CMF*256+FLG) % 31 == 0` and deflate CM;
+`_find_bmp` checks reserved==0 + known DIB header size + `dataOffset < size`),
+so the `bmp`/`zlib` kinds are supported but unused in practice.
+
+All three families share a leading version DWORD (little-endian): `3` for
+every file except the older `wordcld.3cl` point cloud, which is `2`. The
+family is dispatched on the DWORD at offset 4.
+
+### `.3cl` — "3DX3 Save Cloud" (fully framed, validated)
+
+```text
+offset  size            field
+0       u32             version (2 or 3)
+4       u32             count   (number of 16-byte records)
+8       count * 16      record block (fixed 16-byte records)
+8+16n   u32 (optional)  trailer DWORD  (present iff bytes remain)
+```
+
+`8 + count*16` lands exactly on EOF (`wordcld.3cl`, count=31425, no trailer)
+or leaves exactly one trailing 4-byte DWORD (all other `.3cl`). This model
+was validated to tile **every** `.3cl` in the tour byte-for-byte. The 16-byte
+record's internal field layout (an id/type/payload tuple — cf. the recurring
+`type` word and the OCX `Process*` order) is left to the geometry task; here
+the record *block* is emitted as one `record` chunk and the trailing DWORD as
+a `trailer` chunk.
+
+Per-file: `nike.3cl` count=7378 (+4 trailer); `carytid.3cl` 86931 (+4);
+`cartidm.3cl` 86971 (+4); `chariot.3cl` 124867 (+4); `brzath.3cl` 185678 (+4);
+`floral.3cl` 6300 (+4); `wordcld.3cl` 31425 (v2, no trailer).
+
+### `.3wm` — "3DX3 World Mesh" (header + prefix framed; body opaque)
+
+```text
+offset  size          field
+0       u32           version (3)
+4       6 * float32   bounding box (min x,y,z, max x,y,z)
+28      u32           subobject count
+32      ...           geometry body
+```
+
+The geometry body begins with a run of fixed-stride vertex records
+(`[u32 nVerts][u16 flag=1][u16 stride]` followed by `nVerts*stride` float32),
+which `walk_container` walks and emits as individual `record` chunks. After a
+handful of these the body transitions into a delta-coded face/index token
+stream (single-byte opcodes with varint-style operands) whose byte-precise
+sub-framing requires decoding the geometry codec (deferred). The remainder of
+the body is emitted as one opaque `record` chunk. Header + walkable prefix
+account for 0–40% of a typical `.3wm`; the rest is the opaque index stream.
+
+### `.3lt` — "3DX3 Lit scene" (header framed; body opaque)
+
+```text
+offset  size   field
+0       u32    version (3)
+4       u32    node count  (71–299 across the corpus)
+8       ...    scene body: named nodes (_TORCH4, ...), transforms, meshes
+```
+
+`.3lt` is the whole-tour scene graph: the node count at offset 4 is small and
+the body is a sequence of named `_`-prefixed nodes with float transforms and
+embedded per-node mesh data (e.g. `acr.3lt` has 187 `_`-prefixed name runs
+spread across the file). The header (8 bytes) is emitted as a `record` chunk
+and the scene body as one opaque `record` chunk; byte-precise per-node framing
+is deferred to the geometry task.
+
+### Family dispatch
+
+`walk_container` tests the `.3cl` record-count model first (offset-4 DWORD
+`count` with `8 + count*16` landing at EOF or leaving a ≤4-byte tail). If that
+fails, a small offset-4 DWORD (`< 4096`) is a `.3lt` node count; a large one
+is the low DWORD of the `.3wm` bounding-box floats. Unknown/truncated inputs
+(or a version not in `{2,3}`) fall back to a single opaque `record` chunk so
+coverage stays honest.
+
+### Coverage results
+
+`tests/test_threedvt_framing.py::test_full_byte_coverage` passes for all 45
+proprietary entries (`.3cl`/`.3lt`/`.3wm`) across the tour EIT containers:
+every file's chunks tile `[0, len)` with zero uncovered bytes. `.3cl` framing
+is genuine and complete; `.3wm`/`.3lt` framing is genuine at the header (and,
+for `.3wm`, the vertex-record prefix) with the remaining geometry body
+classified as opaque `record` data pending the geometry-decode task.
