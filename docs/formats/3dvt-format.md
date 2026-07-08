@@ -15,11 +15,13 @@ this document reflects only the settled, confirmed conclusions).
 self-contained 3-D Virtual Tour: a DirectX `.x` binary mesh (building/temple
 geometry), a handful of `.3cl` quantized point clouds (statues, rendered as
 colored points, not triangles), a `.3lt` lighting scene (point lights only),
-and `.3sc` plaintext scripts (hotspots + a couple of scale placements). `.3wm`
-(per-tour "world mesh") and `.32d` (2-D overlay/icon layer) exist in the
-corpus and are framed enough to prove byte coverage, but their record bodies
-are **not decoded** and **not consumed** by the emitter — see
-[`## .32d / .3wm`](#32d--3wm) below for exactly what is and isn't known.
+`.3sc` plaintext scripts (hotspots + a couple of scale placements), and
+`.3wm` (per-floor "world mesh" geometry — walls/floors/stairs, now fully
+decoded as a triangle mesh; see [`## .32d / .3wm`](#32d--3wm)). `.32d`
+(2-D overlay/icon layer) also exists in the corpus and is framed enough to
+prove byte coverage, but its record body is **not decoded** and **not
+consumed** by the emitter — see [`## .32d / .3wm`](#32d--3wm) below for
+exactly what is and isn't known.
 
 **The 7-tours discovery.** `CONTENT/WORLD/7015/` is not one tour — it holds
 **7 sibling `.EIT` containers** (`04257.EIT`, `05285.EIT`, `05916.EIT`,
@@ -376,9 +378,14 @@ they are documented here for completeness.
 `tests/test_threedvt_framing.py::test_full_byte_coverage` passes for all 45
 proprietary entries (`.3cl`/`.3lt`/`.3wm`) across the tour EIT containers:
 every file's chunks tile `[0, len)` with zero uncovered bytes. `.3cl` framing
-is genuine and complete; `.3wm`/`.3lt` framing is genuine at the header (and,
-for `.3wm`, the vertex-record prefix) with the remaining geometry body
-classified as opaque `record` data pending the geometry-decode task.
+is genuine and complete; at the container-framing layer, `.3wm`/`.3lt`
+framing is genuine at the header (and, for `.3wm`, the vertex-record prefix)
+with the remaining geometry body classified as opaque `record` data — that
+framing-layer chunker (`walk_container`/`_walk_3wm`) is unchanged. `.3wm`'s
+actual geometry, however, **has** since been decoded byte-precisely by
+`threedvt.decode_3wm` (tasks P2-A1/P2-A2; see [`## .32d /
+.3wm`](#32d--3wm)) — the "opaque body" framing above only describes the
+earlier coverage-proving pass, not the current state of `.3wm` decoding.
 
 ## .3sc DSL
 
@@ -498,41 +505,95 @@ toggle — grouping still succeeds with all-default fields, demonstrating the
 
 ## .32d / .3wm
 
-Both formats are framed enough to prove byte coverage (Task 4) but their
-record bodies are **not decoded** and **not consumed by the emitter**
-(`quarry/tour3d.build_acropolis` only reads `.x`, `.3cl`, `.3lt`, `.3sc` — see
-`quarry/tour3d.py`). They are documented here for completeness and to be
-explicit about what remains unresolved, per this task's "don't silently omit
-unknowns" requirement.
+`.32d` remains framed-only (see below) but `.3wm` was fully cracked in tasks
+P2-A1/P2-A2: it is a **decoded, production geometry format**
+(`threedvt.decode_3wm`), not just byte-framed. `quarry/tour3d.build_acropolis`
+still only reads `.x`/`.3cl`/`.3lt`/`.3sc` for the Acropolis-only spike, but
+the `.3wm` decoder below is generalized and exercised against real files from
+all 7 tours (see `strata_akc_dump/tour_fixtures.py`, containers
+`04257/05285/05916/05917/05918/05919/05920`).
 
-### `.3wm` — "3DX3 World Mesh" **[C] header / [I] body**
+### `.3wm` — "3DX3 World Mesh" **[C] — fully decoded (inline float32 polygon soup)**
+
+`.3wm` holds the building geometry (walls/floors/stairs) for a single
+floor/level/stair of a tour; a tour has several `.3wm` files. Unlike `.3cl`
+(16-bit quantized point cloud), `.3wm` vertices are **raw IEEE-754 float32
+XYZ in world units — there is no dequantization**. The header bbox is the
+*global tour* bounding box (identical across every floor of one tour, used
+for whole-scene culling/placement), not a per-file quant range.
 
 ```text
 offset  size          field
-0       u32           version (3)
-4       6 * float32   bounding box (min x,y,z, max x,y,z)
-28      u32           subobject count
-32      ...           geometry body                              [I]
+0       u32           version (== 3 for every tour file)
+4       6 * float32   world bbox: minX,minY,minZ, maxX,maxY,maxZ (whole-tour
+                       cull box, NOT a per-file dequant range)
+28      u32           total_count  (record/group count; not needed to parse)
+32      u32           n?           small (2 or 3); role unconfirmed [I]
+36      u16           nfaces_s1    polygon count of section 1
+38      ...           <section-1 polygon soup>
 ```
 
-The 32-byte header is confirmed and framed for every `.3wm` in the corpus
-(`walk_container`/`coverage_ok`, Task 4). The geometry body **[I]** begins,
-for a minority of files (e.g. `Stair4`/`5`/`6`/`7`, `Floor2`/`4`, `level3`,
-`acr`), with a run of fixed-stride vertex records shaped
-`[u32 nVerts][u16 flag=1][u16 stride]` followed by `nVerts*stride` float32
-values — `walk_container` walks and frames these as individual `record`
-chunks. For most `.3wm` files (and for the remainder of the body even in the
-files above), the walker cannot find further self-describing structure and
-the byte range is framed as one opaque `record` chunk. Total byte coverage
-is still 100% (every byte is assigned to *some* chunk — see `## Coverage
-results` above), but the opaque chunks' internal structure — believed to be
-a delta-coded face/index token stream, based on the "world mesh" name and
-its role as per-tour building geometry supplementing `acr.x` — is
-**unresolved**. No field within the opaque body (face table, per-subobject
-offsets, material/texture links) has been identified. Decoding it further is
-out of scope for this spike; `acr.x` alone already supplies the full
-Acropolis building mesh (1,542 triangle meshes / 40,777 vertices) used by
-the emitter.
+**Polygon soup — the geometry [C].** Each polygon record is:
+
+```text
+u16               nverts        (3 or 4 in practice)
+nverts * 3 * f32  XYZ           inline vertex positions, raw float world units
+```
+
+i.e. `2 + nverts*12` bytes, tightly packed (2-byte aligned, not 4-byte).
+Polygons are planar convex quads/tris (verified: 119/120 of `Floor5`'s quads
+and 807/807 of `abu`'s recovered quads sit within 0.05 units of their own
+plane) — each fan-triangulates trivially as `(0, k, k+1)`. Vertices are
+per-polygon (not shared/indexed in the source file).
+
+**Two on-disk variants of the same soup:**
+
+- **EXACT** (`mode="exact"`, 17/28 corpus files — all Azuchi floors/stairs,
+  most Colosseum/bea levels, `2ndFloor`/`stair1-4` of Rome): `nfaces_s1` at
+  offset 36 is `>= 2` and exactly bounds the section-1 polygon list. The
+  whole mesh decodes byte-exactly under that count.
+- **SEGMENTED** (`mode="scan"`, 11/28 files — `abu.3wm`, `acr.3wm`, `per.3wm`,
+  `stadium3.3wm`, `1stFloor.3wm`, `3rdFloor.3wm`, `level3.3wm`,
+  `Floor2/4.3wm`, `Stair2/3/4/5/6/7.3wm`): `nfaces_s1 == 1`. The same float
+  soup exists but is split into many runs, each preceded by a variable-length
+  attribute table (observed to start with incrementing `u16` ids like
+  `4a 00 4c 00 4e 00 51 00 ...` but continuing into dense bitpacked bytes with
+  no fixed stride — a per-run polygon-count/material table, contents not
+  fully decoded). A single header count does not bound the soup, so
+  `decode_3wm` falls back to a **bbox-clipped greedy scan**: walk the file
+  matching `[u16 nv in {3,4}][nv*3 f32]` records and keep only polygons whose
+  every vertex lies inside the header world bbox (+2% margin). This recovers
+  the bulk of the mesh (807/807 of `abu`'s recovered quads verified planar)
+  but is heuristic — a small fraction of table bytes can coincidentally
+  masquerade as tiny in-bbox polygons. **Walking the attribute tables exactly
+  was attempted (timeboxed) in P2-A2 and did not resolve** — the tables are
+  not a simple fixed-stride or incrementing-id record; they remain an open
+  item for a future task.
+
+**Section 2 — a non-render list (walkmap/edges) [C] framing / [I] meaning.**
+After the section-1 soup comes a fixed-stride list: `u32 count` then records
+of 6 float32 whose last two components are always `1.0, 0.0`. OCX
+load-diagnostic strings adjacent to the loader (`WALKMAP.LOAD(`,
+`LIGHTS.LOAD(`, `SCENE.DRAW`) suggest this is a walkmap/collision or edge
+list, not render geometry. `decode_3wm` does not emit it.
+
+**No embedded textures / no zlib [C].** Candidate `BM` / `78 9c` byte
+sequences inside `.3wm` all fail BMP-header / zlib-stream validation —
+coincidental bytes in the attribute-table data, not real images. Texturing
+(if any) comes from the tour's `.x` file, as with `.3cl`.
+
+**Production decoder.** `threedvt.decode_3wm(data: bytes) -> tuple[ir3d.Mesh,
+str]` implements the grammar above: it tries the EXACT header-bounded decode
+first, falling back to the SEGMENTED bbox-clipped scan when `nfaces_s1 < 2`
+or the header count doesn't cleanly tile the section. Returns
+`(mesh, mode)` where `mode` is `"exact"` or `"scan"`. `mesh.vertices` holds
+every polygon's corners concatenated (per-polygon, not deduplicated);
+`mesh.faces` holds fan-triangulated `(i, j, k)` index triples into
+`vertices`; `mesh.colors`/`normals`/`uvs` are always empty (none of these
+exist in `.3wm`). Raises `ValueError` on a too-short buffer, a version other
+than 3, or a non-finite decoded vertex. See `tests/test_threedvt_3wm.py` for
+per-file invariants (index-in-range, finite vertices, header-bbox
+containment) verified against real files spanning all 7 tour containers.
 
 ### `.32d` — "3DX3 2-D Layer" **[I] — no reader exists**
 

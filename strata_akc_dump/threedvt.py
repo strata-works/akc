@@ -41,6 +41,7 @@ so ``bmp`` / ``zlib`` are supported by the walker but unused in practice.
 """
 from __future__ import annotations
 
+import math
 import re
 import struct
 import zlib
@@ -224,6 +225,159 @@ def decode_3cl(data: bytes) -> list[ir3d.Mesh]:
         off += 16
     mesh = ir3d.Mesh(name="cloud", vertices=vertices, faces=[], colors=colors)
     return [mesh]
+
+
+def _wm_finite(f: float, lim: float) -> bool:
+    return not (math.isnan(f) or math.isinf(f)) and abs(f) <= lim
+
+
+def _wm_parse_header_soup(data: bytes, nfaces: int, lim: float):
+    """Parse the section-1 contiguous polygon soup bounded by ``nfaces``.
+
+    Each polygon record is ``[u16 nverts][nverts * 3 * float32 XYZ]`` starting
+    at offset 38. Returns ``(polygons, ok)`` where ``polygons`` is a
+    ``list[list[(x, y, z)]]`` and ``ok`` is False if the soup did not tile
+    cleanly (short read, absurd vertex count, or non-finite floats).
+    """
+    polys: list[list[tuple[float, float, float]]] = []
+    off = 38
+    ok = True
+    for _ in range(nfaces):
+        if off + 2 > len(data):
+            ok = False
+            break
+        nv = struct.unpack_from("<H", data, off)[0]
+        if not (1 <= nv <= 64) or off + 2 + nv * 12 > len(data):
+            ok = False
+            break
+        flat = struct.unpack_from("<%df" % (nv * 3), data, off + 2)
+        if not all(_wm_finite(f, lim) for f in flat):
+            ok = False
+            break
+        polys.append([tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)])
+        off += 2 + nv * 12
+    return polys, ok
+
+
+def _wm_scan_bounded_soup(data: bytes, bbox: tuple):
+    """Bbox-clipped greedy scan for ``[u16 nv in {3,4}][nv*3 f32]`` records.
+
+    Used for the SEGMENTED variant, where per-group attribute tables
+    interleave the soup runs so no single header count bounds them (the
+    attribute tables are variable-length bitpacked blocks, not a simple
+    fixed-stride or incrementing-id record -- walking them exactly resisted a
+    timeboxed attempt in P2-A2; see docs/formats/3dvt-3wm-re.md). Only
+    polygons whose every vertex lies inside the header world bbox (+2%
+    margin) are kept. This is a heuristic: a small fraction of table bytes
+    can coincidentally masquerade as tiny in-bbox polygons.
+    """
+    mnx, mny, mnz, mxx, mxy, mxz = bbox
+    ex = (mxx - mnx) * 0.02 + 0.01
+    ey = (mxy - mny) * 0.02 + 0.01
+    ez = (mxz - mnz) * 0.02 + 0.01
+
+    def inb(x, y, z):
+        return (mnx - ex <= x <= mxx + ex and mny - ey <= y <= mxy + ey
+                and mnz - ez <= z <= mxz + ez)
+
+    polys: list[list[tuple[float, float, float]]] = []
+    o = 38
+    n = len(data)
+    while o + 2 <= n:
+        nv = struct.unpack_from("<H", data, o)[0]
+        if nv in (3, 4) and o + 2 + nv * 12 <= n:
+            flat = struct.unpack_from("<%df" % (nv * 3), data, o + 2)
+            vs = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
+            if all(inb(*v) for v in vs):
+                polys.append(vs)
+                o += 2 + nv * 12
+                continue
+        o += 1
+    return polys
+
+
+def decode_3wm(data: bytes) -> tuple[ir3d.Mesh, str]:
+    """Decode an Encarta 3DVT ``.3wm`` world-mesh into a triangle :class:`ir3d.Mesh`.
+
+    ``.3wm`` stores an inline float32 polygon soup -- NOT quantized like
+    ``.3cl`` -- for a single floor/level/stair of a tour (see
+    docs/formats/3dvt-3wm-re.md, task P2-A1/A2). Header (little-endian)::
+
+        off 0   u32     version           == 3
+        off 4   6x f32  world bbox        minX,minY,minZ, maxX,maxY,maxZ
+                                           (whole-tour cull box, NOT a
+                                            per-file dequant range -- vertices
+                                            are raw float world units)
+        off 28  u32     total_count       record/group count (unused to parse)
+        off 32  u32     n?                small (2 or 3); role unconfirmed
+        off 36  u16     nfaces_s1         polygon count of section 1
+        off 38          <polygon soup>
+
+    Each polygon record is ``[u16 nverts][nverts * (3 * float32 XYZ)]``,
+    tightly packed (2-byte aligned). Polygons are planar convex quads/tris;
+    each is fan-triangulated (``(0, k, k+1)``) into ``faces``. Vertices are
+    per-polygon (not shared/indexed in the source), so this decoder simply
+    concatenates every polygon's corners into ``vertices`` and reindexes.
+
+    Two on-disk variants of the same soup (see docs for full detail):
+
+    - **EXACT** (``mode="exact"``, 17/28 corpus files): ``nfaces_s1`` at
+      offset 36 is >= 2 and exactly bounds the section-1 polygon list --
+      the whole mesh decodes byte-exactly.
+    - **SEGMENTED** (``mode="scan"``, 11/28 files, e.g. ``abu.3wm``,
+      ``per.3wm``, ``1stFloor.3wm``): ``nfaces_s1 == 1``; the same soup is
+      split into many runs interleaved with per-group attribute tables (a
+      timeboxed attempt to walk those tables exactly did not resolve within
+      P2-A2's budget -- they are variable-length bitpacked blocks, not a
+      simple fixed record), so recovery falls back to a bbox-clipped greedy
+      scan across the whole body. This recovers the bulk of the mesh
+      (verified: 807/807 of abu's recovered quads are planar) but is
+      heuristic: a few table bytes can coincidentally masquerade as tiny
+      in-bbox polygons.
+
+    Returns ``(mesh, mode)`` where ``mode`` is ``"exact"`` or ``"scan"``.
+    ``mesh.colors`` / ``mesh.normals`` / ``mesh.uvs`` are always empty (none
+    of these are present in ``.3wm``).
+
+    Raises ``ValueError`` if the header is too short, the version isn't 3, or
+    any decoded vertex is non-finite.
+    """
+    if len(data) < 38:
+        raise ValueError(".3wm data too small for header (need >= 38 bytes)")
+    version = struct.unpack_from("<I", data, 0)[0]
+    if version != 3:
+        raise ValueError(f"unexpected .3wm version {version} (want 3)")
+    bbox = struct.unpack_from("<6f", data, 4)
+    lim = max(abs(x) for x in bbox) * 4 + 100
+
+    nfaces_s1 = struct.unpack_from("<H", data, 36)[0]
+    polys, ok = _wm_parse_header_soup(data, nfaces_s1, lim)
+
+    # A contiguous-soup (EXACT) file carries its whole mesh in section 1
+    # (nfaces_s1 >= 2). A segmented-soup file has nfaces_s1 == 1: fall back
+    # to the bbox-clipped scan.
+    if ok and nfaces_s1 >= 2 and sum(len(p) for p in polys) >= 6:
+        mode = "exact"
+    else:
+        polys = _wm_scan_bounded_soup(data, bbox)
+        mode = "scan"
+
+    vertices: list[tuple[float, float, float]] = []
+    faces: list[tuple[int, int, int]] = []
+    base = 0
+    for poly in polys:
+        n = len(poly)
+        vertices.extend(poly)
+        for k in range(1, n - 1):
+            faces.append((base, base + k, base + k + 1))
+        base += n
+
+    for v in vertices:
+        if not all(math.isfinite(c) for c in v):
+            raise ValueError(".3wm decode produced a non-finite vertex")
+
+    mesh = ir3d.Mesh(name="world_mesh", vertices=vertices, faces=faces)
+    return mesh, mode
 
 
 # .3lt light-record name token: a printable identifier terminated by NUL, whose
