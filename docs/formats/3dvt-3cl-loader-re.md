@@ -262,3 +262,58 @@ mechanism (§1.2) for this format.
 | `Mesh` handler (→ D3DRM MeshObject, ProcessMesh) | `0x1005c800` |
 | `MeshNormals` / `MeshMaterialList` / `MeshTextureCoords` | `0x1005c620 / 0x1005c480 / 0x1005bdb0` |
 | malloc helpers | `0x100dbb18`, `[0x100fb334]` |
+
+---
+
+## 5b addendum — custom cloud loader located; record semantics confirmed
+
+Found by **data-flow static analysis** (not string xref): scanned `.text` for
+backward-branch loops whose body does `fild` (int→float) together with a
+`movsx word` read and a 16-byte stride. Only three loops matched; two are the
+geometry code for the cloud record buffer.
+
+### The point-record conversion loop — `0x100198ca`  **[C]**
+
+Inside a `thiscall` method beginning at **`0x10019570`** (SEH prologue; reached
+via the vtable at `0x100fc590`, offset `+0x188`, i.e. an OLE load path — no
+direct `call imm` xref, matching 5a's `IPersistStream` prediction). The loop
+reads a **16-byte source record** (`add edi, 0x10`) and writes a **20-byte
+in-memory vertex** (`add esi, 0x14`):
+
+```
+movsx eax, word [edi-4] ; fild ; fstp [dst+0]   ; X int16 -> float
+movsx edx, word [edi-2] ; fild ; fstp [dst+4]   ; Y int16 -> float
+movsx ecx, word [edi+0] ; fild ; fstp [dst+8]   ; Z int16 -> float
+mov   ecx, [edi+4]      ; mov  [dst+0xc], ecx    ; dword @rec+8 copied verbatim (angle f32)
+mov   word [dst+0x10], 0
+mov   cx,  word [edi+8] ; mov  word [dst+0x12], cx ; word @rec+12 copied verbatim (RGB565)
+```
+
+So a `.3cl` record maps `off0=X, off2=Y, off4=Z (int16), off8=float32 angle,
+off12=uint16 RGB565`, with off6/off14 zero padding. **The X/Y/Z are `fild`'d
+with NO scale** — the stored int16s are the model coordinates (dequant = identity).
+
+A *second* pass in the same function (`0x10019921+`) re-reads the just-converted
+X and Z floats, `fmul`s them by the constant at `[0x100fc264]` (= **`524288.0`**
+= 2^19), and `_ftol`s (`0x100c2ba8`) them into a separate integer buffer — a
+secondary internal fixed-point re-quantization, **not** the display scale.
+
+### The bounding-box loop — `0x1001f9c0`  **[C]**
+
+Independent confirmation. Reads `count` from `[this+0x190]`, record array from
+`[this+0x18c]`, seeds min/max from `word [rec+2]`, then loops `add ecx, 0x10`
+(16-byte stride) reading a `word` coordinate and `fild`/`fcomp`-ing it — proving
+both the 16-byte record stride and the signed-int16 coordinate interpretation.
+
+The record array pointer and count live at object offsets **`+0x18c`** (ptr) and
+**`+0x190`** (count); the class vtable is `0x100fc590` and its constructor is at
+`0x1001ab80+`.
+
+### Points-vs-mesh — POINTS  **[C]**
+
+No `.3cl` code path builds a face/index list from this buffer; the buffer is
+consumed only as a per-point stream (convert loop + bbox loop + a per-point
+color-unpack at `0x10019a00`, which `shr`/`and`s the `+0x12` word into 5-bit
+channels — RGB565). The DXFILE Mesh/MeshFace machinery (§1–§4) is a separate
+`.x` path and never touches the `.3cl` cloud buffer. `.3cl` is a colored,
+per-point-oriented **point cloud**, not a triangle mesh.

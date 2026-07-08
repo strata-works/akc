@@ -168,6 +168,66 @@ Per-file: `nike.3cl` count=7378 (+4 trailer); `carytid.3cl` 86931 (+4);
 `cartidm.3cl` 86971 (+4); `chariot.3cl` 124867 (+4); `brzath.3cl` 185678 (+4);
 `floral.3cl` 6300 (+4); `wordcld.3cl` 31425 (v2, no trailer).
 
+## .3cl geometry
+
+Cracked in sub-task 5b, confirmed by disassembling the OCX loader (conversion
+loop `0x100198ca`, bbox loop `0x1001f9c0` — see `3dvt-3cl-loader-re.md`) **and**
+validated empirically against decoded bytes. Legend: **[C]** confirmed by
+disasm + bytes, **[I]** inferred.
+
+**Verdict — POINTS, not a mesh. [C]** `.3cl` encodes a *quantized, colored point
+cloud* ("Save **Cloud**"). There are **no faces and no vertex indices** anywhere
+in the file: the framing `8 + count*16 + 4 == filelen` tiles exactly, leaving no
+room for an index array, and no OCX code path reads a face list out of the `.3cl`
+record buffer (the Mesh/MeshFace machinery is the *sibling* DXFILE `.x` path,
+§ `3dvt-3cl-loader-re.md`). `decode_3cl_prototype.py` reports `face_count == 0`.
+
+**Record grammar — one 16-byte record = one point. [C]**
+
+```text
+off  size     field
+0    int16    X   (signed quantized coordinate)
+2    int16    Y   (signed; always >= 1 — the up / height axis)
+4    int16    Z   (signed quantized coordinate)
+6    int16    0   (padding; all-zero across every file)
+8    float32  per-point angle in [0,360) — normal azimuth / orientation [I]
+12   uint16   RGB565 color  (r5 g6 b5)
+14   uint16   0   (padding; all-zero)
+```
+
+Confirmed by the loader: the conversion loop reads `movsx word` at record
+offsets 0/2/4 and `fild`s each to float (the three coordinate axes), copies the
+dword at +8 verbatim, and copies the word at +12 verbatim (color). The bbox
+loop `0x1001f9c0` walks the same buffer with a 16-byte stride reading a `word`
+coordinate and min/max-ing it (`fild`/`fcomp`) — independently confirming both
+the 16-byte stride and the int16-coordinate interpretation.
+
+**Dequantization — scale = 1.0 (identity), offset = 0. [C for geometry path / [I] for world scale]**
+The geometry loader `fild`s the int16 axes to float with **no multiply**: the
+stored integers *are* the model-space coordinates. (The `fmul 0x100fc264`
+= `524288.0` = 2^19 at `0x10019927` is a *secondary* re-quantization into an
+internal fixed-point integer buffer via `_ftol` `0x100c2ba8`, not a display
+scale.) Any real-world size/placement is applied later from the sibling `.3sc`
+scene transform, not from `.3cl`. So coordinates are reported in raw quantized
+units; the model→world scale factor lives outside the `.3cl` and is **[I]**.
+
+**Color — RGB565 at record offset 12. [C]** e.g. `carytid` record 0
+`0x31a6 → (49,52,49)` marble gray. Whole-cloud averages are physically
+sensible: caryatid `(85,84,82)` gray marble, nike `(142,140,142)` lighter
+marble, chariot `(104,92,70)` bronze/brown.
+
+**Field at offset 8 (float32 angle). [I]** Uniformly distributed in `[0,360)`
+with mean ~180 across all files (caryatid/nike/chariot). Copied verbatim by the
+loader alongside the point; most consistent with a per-point normal *azimuth*
+(orientation for splat/lighting), not a coordinate. Exact meaning unconfirmed.
+
+**Empirical validation. [C]** Decoding X/Y/Z as int16 yields bounded,
+object-plausible clouds: caryatid `X[-45,42] Y[1,285] Z[-51,35]` (tall narrow
+column figure), nike `X[-34,28] Y[1,82] Z[-8,29]` (small), chariot
+`X[-79,77] Y[1,117] Z[-213,45]` (elongated in Z). A coarse X–Y occupancy
+projection of `carytid.3cl` renders a clear anthropomorphic silhouette (head/
+capital, shoulders, draped body column) — a caryatid, exactly as expected.
+
 ### `.3wm` — "3DX3 World Mesh" (header + prefix framed; body opaque)
 
 ```text
