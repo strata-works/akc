@@ -180,12 +180,11 @@ offset  size          field
 
 The geometry body begins with a run of fixed-stride vertex records
 (`[u32 nVerts][u16 flag=1][u16 stride]` followed by `nVerts*stride` float32),
-which `walk_container` walks and emits as individual `record` chunks. After a
-handful of these the body transitions into a delta-coded face/index token
-stream (single-byte opcodes with varint-style operands) whose byte-precise
-sub-framing requires decoding the geometry codec (deferred). The remainder of
-the body is emitted as one opaque `record` chunk. Header + walkable prefix
-account for 0–40% of a typical `.3wm`; the rest is the opaque index stream.
+which `walk_container` walks and emits as individual `record` chunks only for
+the minority of `.3wm` files that begin with one (e.g. Stair4/5/6/7, Floor2/4,
+level3, acr). For most `.3wm` files, only the 32-byte header is framed; the
+entire remainder is emitted as one opaque `record` chunk (byte-precise
+sub-framing of the delta-coded geometry body is deferred to later tasks).
 
 ### `.3lt` — "3DX3 Lit scene" (header framed; body opaque)
 
