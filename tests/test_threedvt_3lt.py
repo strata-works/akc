@@ -1,3 +1,4 @@
+import struct
 import unittest
 from strata_akc_dump import tour_fixtures as tf
 from strata_akc_dump import threedvt as t3
@@ -26,7 +27,6 @@ class Test3lt(unittest.TestCase):
     def test_node_count_matches_header_and_lights_present(self):
         data = self._load()
         nodes, lights = t3.decode_3lt(data)
-        import struct
         _ver, node_count = struct.unpack_from("<II", data, 0)
         self.assertEqual(len(nodes), node_count)
         # Every record in .3lt (LIGHTS.LOAD) carries a color -> a Light.

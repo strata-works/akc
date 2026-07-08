@@ -247,7 +247,7 @@ scene transform, not from `.3cl`. So coordinates are reported in raw quantized
 units; the model→world scale factor lives outside the `.3cl` and is **[I]**.
 
 **Color — RGB565 at record offset 12. [C]** e.g. `carytid` record 0
-`0x31a6 → (49,52,49)` marble gray. Whole-cloud averages are physically
+`0x31a6 → (49,53,49)` marble gray. Whole-cloud averages are physically
 sensible: caryatid `(85,84,82)` gray marble, nike `(142,140,142)` lighter
 marble, chariot `(104,92,70)` bronze/brown.
 

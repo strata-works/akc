@@ -1,0 +1,65 @@
+<h2>Article view — pick a layout</h2>
+<p class="subtitle">The centerpiece screen. All three keep an Encarta-era top toolbar with search. They differ in how the outline, body, and media are arranged. Click the one that feels right.</p>
+
+<div class="options" style="grid-template-columns:1fr;gap:18px">
+
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content" style="width:100%">
+      <h3>Three-pane (most Encarta-like)</h3>
+      <p>Left: article outline + related. Center: body. Right: media rail.</p>
+      <div class="mockup" style="margin-top:10px">
+        <div class="mock-nav">⌂  Encarta  &nbsp;|&nbsp;  🔍 Search the encyclopedia ____________</div>
+        <div style="display:flex;gap:6px;min-height:170px">
+          <div class="mock-sidebar" style="flex:0 0 150px;font-size:12px">
+            <b>In this article</b><br>· Introduction<br>· History<br>· Geography<br>· Economy<br><br><b>Related</b><br>· France<br>· Paris<br>· EU
+          </div>
+          <div class="mock-content" style="flex:1">
+            <b style="font-size:15px">France</b><br><span style="color:#888">Republic in Western Europe…</span><br>▮▮▮▮▮▮▮▮▮▮▮▮▮<br>▮▮▮▮▮▮▮▮▮▮<br>▮▮▮▮▮▮▮▮▮▮▮▮
+          </div>
+          <div class="mock-sidebar" style="flex:0 0 120px;font-size:11px">
+            <div class="placeholder" style="height:60px">🖼 map</div>
+            <div class="placeholder" style="height:50px;margin-top:6px">🖼 flag</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content" style="width:100%">
+      <h3>Two-pane (cleaner, modern reading)</h3>
+      <p>Left: outline + related combined. Center: body with media inline (figures float in the text).</p>
+      <div class="mockup" style="margin-top:10px">
+        <div class="mock-nav">⌂  Encarta  &nbsp;|&nbsp;  🔍 Search the encyclopedia ____________</div>
+        <div style="display:flex;gap:6px;min-height:170px">
+          <div class="mock-sidebar" style="flex:0 0 160px;font-size:12px">
+            <b>In this article</b><br>· Introduction<br>· History<br>· Geography<br>· Economy<br><br><b>Related</b><br>· France · Paris · EU
+          </div>
+          <div class="mock-content" style="flex:1">
+            <b style="font-size:15px">France</b><br><span style="color:#888">Republic in Western Europe…</span><br>▮▮▮▮▮▮▮▮ <span class="placeholder" style="display:inline-block;width:70px;height:46px;vertical-align:middle">🖼</span> ▮▮▮<br>▮▮▮▮▮▮▮▮▮▮▮▮▮<br>▮▮▮▮▮▮▮▮▮▮
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content" style="width:100%">
+      <h3>Focused reading + collapsible panels</h3>
+      <p>Body centered with comfortable measure; outline is a togglable left drawer, media inline. Panels collapse for distraction-free reading.</p>
+      <div class="mockup" style="margin-top:10px">
+        <div class="mock-nav">☰  ⌂  Encarta  &nbsp;|&nbsp;  🔍 Search ____________</div>
+        <div style="display:flex;gap:6px;min-height:170px;justify-content:center">
+          <div class="mock-sidebar" style="flex:0 0 36px;font-size:18px;text-align:center">☰</div>
+          <div class="mock-content" style="flex:0 1 360px">
+            <b style="font-size:15px">France</b><br><span style="color:#888">Republic in Western Europe…</span><br>▮▮▮▮▮▮▮▮▮▮▮▮<br><span class="placeholder" style="display:inline-block;width:120px;height:50px">🖼 map</span><br>▮▮▮▮▮▮▮▮▮▮▮▮▮
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>

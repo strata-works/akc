@@ -1,5 +1,4 @@
 import unittest
-from pathlib import Path
 
 from strata_akc_dump import tour_fixtures as tf
 from strata_akc_dump import dxrm
