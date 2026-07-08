@@ -26,6 +26,11 @@ class Mesh:
     uvs: list = field(default_factory=list)
     face_material: list = field(default_factory=list)
     materials: list = field(default_factory=list)
+    # Per-vertex (r, g, b) 0-255 tuples; empty when untextured/unknown.
+    # Convention: non-empty `vertices` with EMPTY `faces` denotes a point
+    # cloud (e.g. Encarta 3DVT `.3cl`); `colors`, when present, has one
+    # entry per vertex.
+    colors: list = field(default_factory=list)
 
 
 @dataclass

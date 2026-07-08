@@ -42,6 +42,8 @@ import struct
 import zlib
 from dataclasses import dataclass
 
+from . import ir3d
+
 
 @dataclass
 class Chunk:
@@ -177,6 +179,47 @@ def _walk_3lt(data: bytes) -> list[Chunk]:
     if header_end < n:
         chunks.append(Chunk("record", header_end, n, data[header_end:n]))
     return chunks
+
+
+def _unpack_rgb565(v: int) -> tuple[int, int, int]:
+    """Expand a 16-bit RGB565 value to 8-bit-per-channel (round-to-nearest)."""
+    r = (v >> 11) & 0x1F
+    g = (v >> 5) & 0x3F
+    b = v & 0x1F
+    return ((r * 255 + 15) // 31, (g * 255 + 31) // 63, (b * 255 + 15) // 31)
+
+
+def decode_3cl(data: bytes) -> list[ir3d.Mesh]:
+    """Decode an Encarta 3DVT ``.3cl`` file into a single-element point-cloud Mesh list.
+
+    ``.3cl`` encodes a quantized, colored point cloud (see docs/formats/3dvt-format.md
+    ``## .3cl geometry``) -- NOT a triangle mesh: ``faces`` is always empty. Framing:
+    ``[u32 version(2|3)][u32 count][count * 16-byte record][u32 trailer]``. Each record
+    is ``int16 X, int16 Y (up), int16 Z, int16 pad, float32 angle, uint16 RGB565, uint16 pad``.
+    The float32 azimuth angle is intentionally dropped from the IR (unused downstream).
+    """
+    if len(data) < 8:
+        raise ValueError(".3cl data too small for header")
+    version, count = struct.unpack_from("<II", data, 0)
+    if version not in (2, 3):
+        raise ValueError(f"unexpected .3cl version {version} (want 2 or 3)")
+    expected_len = 8 + count * 16 + 4
+    if expected_len != len(data):
+        raise ValueError(
+            f".3cl framing mismatch: 8 + {count}*16 + 4 = {expected_len}, "
+            f"but data is {len(data)} bytes"
+        )
+    vertices: list[tuple[float, float, float]] = []
+    colors: list[tuple[int, int, int]] = []
+    off = 8
+    for _ in range(count):
+        x, y, z = struct.unpack_from("<3h", data, off)
+        color16 = struct.unpack_from("<H", data, off + 12)[0]
+        vertices.append((float(x), float(y), float(z)))
+        colors.append(_unpack_rgb565(color16))
+        off += 16
+    mesh = ir3d.Mesh(name="cloud", vertices=vertices, faces=[], colors=colors)
+    return [mesh]
 
 
 def walk_container(data: bytes) -> list[Chunk]:

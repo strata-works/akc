@@ -228,6 +228,18 @@ column figure), nike `X[-34,28] Y[1,82] Z[-8,29]` (small), chariot
 projection of `carytid.3cl` renders a clear anthropomorphic silhouette (head/
 capital, shoulders, draped body column) — a caryatid, exactly as expected.
 
+**Production decoder (sub-task 5c). [C]** `threedvt.decode_3cl(data: bytes) ->
+list[ir3d.Mesh]` implements the grammar above directly on the extracted inner
+bytes (no filesystem path required) and returns a single-element list holding
+one point-cloud `Mesh`: `vertices` are `(float(x), float(y), float(z))` per
+record (identity scale, per the dequantization note above), `faces` is always
+`[]`, and `colors` holds one `(r, g, b)` 0–255 tuple per vertex unpacked from
+the record's RGB565 field. The offset-8 float32 azimuth angle is intentionally
+dropped from the IR (unused downstream; see `## What remains` in the 5b
+report). This establishes the IR convention: a `Mesh` with non-empty
+`vertices` and empty `faces` is a point cloud, with `colors[i]` corresponding
+to `vertices[i]`.
+
 ### `.3wm` — "3DX3 World Mesh" (header + prefix framed; body opaque)
 
 ```text
