@@ -13,7 +13,7 @@
 - **Scope:** the single tour at `~/Downloads/encarta/CONTENT/WORLD/7015/` (7 `.EIT` files). No other tours exist under `CONTENT/WORLD/`. No reader/Flutter rendering. No quarry corpus materialization (that is sub-project B).
 - **Decoder dependencies:** `akc` decoders (`dxrm.py`, `threedvt.py`) MUST use Python stdlib only — no `assimp`, no native deps. `trimesh` is allowed ONLY in the quarry validation harness, not in any decoder module.
 - **Tests:** stdlib `unittest`. Run with `python -m unittest <module> -v`. Tests requiring the source corpus MUST `skipUnless` the source path exists so CI without the corpus still passes.
-- **LZX backend:** EIT section decompression needs the native LZX backend (`akc/native/build/lzx.so`, already built) OR `STRATA_USE_PY_LZX=1` to force pure-Python. Fixture-extraction scripts must tolerate both.
+- **LZX backend (USE THE FAST PATH):** EIT section decompression is ~400× faster on the native backend. The native `.so` is at `/Users/nexus/projects/experiments/strata/akc/native/build/lzx.so` but is NOT auto-discovered (the `mspack_lzx` shim looks for a different filename, and its DLL-load failure does not fall through). **Prefix every command that touches EIT data with:** `STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build` — this forces the `import lzx` branch AND points it at the fast C extension (0.12s vs 48s per file). Do NOT run bare `STRATA_USE_PY_LZX=1` alone (that loads slow pure-Python). Do not modify the LZX loader code — it is out of scope.
 - **Deliverable artifacts (definition of done):**
   1. `akc/docs/formats/3dvt-format.md` — byte-level spec of `.3cl`, `.3lt`, `.3wm`, `.32d`, `.3sc`, and `.x` usage.
   2. `quarry/output/3dvt/7015/acropolis.gltf` (+ its `.bin` buffer) — merged geometry: `acr.x` plus all 7 `.3cl` objects, placed per `acr.3lt`.
@@ -77,7 +77,7 @@ class TestTourFixtures(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_tour_fixtures -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_tour_fixtures -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'strata_akc_dump.tour_fixtures'`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -127,7 +127,7 @@ def inventory(dir_path=TOUR_7015_DIR) -> dict:
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_tour_fixtures -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_tour_fixtures -v`
 Expected: PASS (2 tests). If the native LZX `.so` is present you may omit `STRATA_USE_PY_LZX=1`.
 
 - [ ] **Step 5: Commit**
@@ -318,7 +318,7 @@ class TestDxrm(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_dxrm -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_dxrm -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'strata_akc_dump.dxrm'`.
 
 - [ ] **Step 3: Write the IR, then the `.x` reader**
@@ -626,7 +626,7 @@ def parse_x(data: bytes) -> list[Mesh]:
 
 - [ ] **Step 4: Run tests until green, updating the reader against real bytes**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_dxrm -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_dxrm -v`
 Expected: PASS (3 tests). The geometry invariant (all indices `< nVertices`) is the hard gate.
 
 - [ ] **Step 5: Commit**
@@ -694,7 +694,7 @@ class TestFraming(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_threedvt_framing -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_threedvt_framing -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'strata_akc_dump.threedvt'`.
 
 - [ ] **Step 3: Discover + implement the framing walker**
@@ -769,7 +769,7 @@ def walk_container(data: bytes) -> list[Chunk]:
 
 - [ ] **Step 4: Iterate until byte coverage passes for all proprietary files**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_threedvt_framing -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_threedvt_framing -v`
 Expected: PASS (2 tests) — every `.3cl`/`.3lt`/`.3wm` file tiled with zero uncovered bytes.
 
 - [ ] **Step 5: Commit**
@@ -835,7 +835,7 @@ class Test3cl(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_threedvt_3cl -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_threedvt_3cl -v`
 Expected: FAIL with `AttributeError: module 'strata_akc_dump.threedvt' has no attribute 'decode_3cl'`.
 
 - [ ] **Step 3: Implement `decode_3cl` (discovered against invariants)**
@@ -884,7 +884,7 @@ def decode_3cl(data: bytes):
 
 - [ ] **Step 4: Iterate until geometry invariants pass**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_threedvt_3cl -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_threedvt_3cl -v`
 Expected: PASS (2 tests).
 
 - [ ] **Step 5: Commit**
@@ -941,7 +941,7 @@ class Test3lt(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_threedvt_3lt -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_threedvt_3lt -v`
 Expected: FAIL with `AttributeError: ... has no attribute 'decode_3lt'`.
 
 - [ ] **Step 3: Implement `decode_3lt` (discovered against the test)**
@@ -970,7 +970,7 @@ def decode_3lt(data: bytes):
 
 - [ ] **Step 4: Iterate until the test passes**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_threedvt_3lt -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_threedvt_3lt -v`
 Expected: PASS (1 test).
 
 - [ ] **Step 5: Commit**
@@ -1029,7 +1029,7 @@ class Test3sc(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_threedvt_3sc -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_threedvt_3sc -v`
 Expected: FAIL with `AttributeError: ... has no attribute 'parse_3sc'`.
 
 - [ ] **Step 3: Implement `parse_3sc`**
@@ -1075,7 +1075,7 @@ def parse_3sc(data: bytes) -> dict:
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest tests.test_threedvt_3sc -v`
+Run: `cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_threedvt_3sc -v`
 Expected: PASS (1 test).
 
 - [ ] **Step 5: Commit**
@@ -1139,7 +1139,7 @@ class TestTour3d(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 python -m unittest tests.test_tour3d -v`
+Run: `cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_tour3d -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'quarry.tour3d'`.
 
 - [ ] **Step 3: Implement the emitter**
@@ -1250,7 +1250,7 @@ def build_acropolis(out_dir) -> dict:
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 python -m unittest tests.test_tour3d -v`
+Run: `cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_tour3d -v`
 Expected: PASS (1 test). (Requires `akc` importable — install with `pip install -e ../akc` in the venv, or rely on the existing shared env per the repo's run convention.)
 
 - [ ] **Step 5: Commit**
@@ -1303,7 +1303,7 @@ class TestInvariants(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 python -m unittest tests.test_tour3d_invariants -v`
+Run: `cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_tour3d_invariants -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'quarry.validate_tour3d'`.
 
 - [ ] **Step 3: Implement the validator + snapshot renderer**
@@ -1373,7 +1373,7 @@ def render_snapshots(out_dir) -> list:
 
 - [ ] **Step 4: Run invariants test, then generate artifacts + snapshots**
 
-Run test: `cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 python -m unittest tests.test_tour3d_invariants -v`
+Run test: `cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest tests.test_tour3d_invariants -v`
 Expected: PASS (1 test); artifacts written to `quarry/output/3dvt/7015/`.
 
 Generate snapshots for eyeballing (non-fatal if GL unavailable):
@@ -1417,8 +1417,8 @@ Ensure `akc/docs/formats/3dvt-format.md` has a complete section for each format 
 Run the full suite and confirm all four artifacts exist and pass invariants:
 
 ```bash
-cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 python -m unittest discover -s tests -v
-cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 python -m unittest discover -s tests -v
+cd ~/projects/experiments/strata/akc && source .venv/bin/activate && STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest discover -s tests -v
+cd ~/projects/experiments/strata/quarry && source ~/projects/experiments/strata/akc/.venv/bin/activate && PYTHONPATH=. STRATA_USE_PY_LZX=1 LZX_PATH=/Users/nexus/projects/experiments/strata/akc/native/build python -m unittest discover -s tests -v
 ls -la ~/projects/experiments/strata/quarry/output/3dvt/7015/
 ```
 
