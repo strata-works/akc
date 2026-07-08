@@ -1,4 +1,5 @@
 import math
+import struct
 import unittest
 
 from strata_akc_dump import tour_fixtures as tf
@@ -40,7 +41,6 @@ class TestDecode3wm(unittest.TestCase):
     def test_exact_file_vertices_are_finite_and_bbox_contained(self):
         data = _load("/Floor1.3wm")
         mesh, mode = t3.decode_3wm(data)
-        import struct
         header_bbox = struct.unpack_from("<6f", data, 4)
         mn = header_bbox[0:3]
         mx = header_bbox[3:6]
@@ -81,7 +81,6 @@ class TestDecode3wm(unittest.TestCase):
         mesh, mode = t3.decode_3wm(data)
         self.assertEqual(mode, "scan")
         self.assertGreater(len(mesh.faces), 0)
-        import struct
         header_bbox = struct.unpack_from("<6f", data, 4)
         mn = header_bbox[0:3]
         mx = header_bbox[3:6]
@@ -92,12 +91,22 @@ class TestDecode3wm(unittest.TestCase):
             self.assertGreaterEqual(vmn[i], mn[i] - margin[i])
             self.assertLessEqual(vmx[i], mx[i] + margin[i])
 
+    def test_degenerate_real_file_raises(self):
+        # STAIR5.3WM (container 05918) is a 32-byte degenerate file, too small for the .3wm header.
+        try:
+            inv = tf.inventory()
+            data = dict(tf.iter_tour_files(inv["/STAIR5.3WM"]["container"]))["/STAIR5.3WM"]
+        except (KeyError, StopIteration):
+            self.skipTest("Degenerate STAIR5.3WM not found in tour corpus")
+        self.assertEqual(len(data), 32)
+        with self.assertRaises(ValueError):
+            t3.decode_3wm(data)
+
     def test_malformed_header_raises(self):
         with self.assertRaises(ValueError):
             t3.decode_3wm(b"\x00" * 10)
 
     def test_bad_version_raises(self):
-        import struct
         bad = struct.pack("<I", 99) + b"\x00" * 40
         with self.assertRaises(ValueError):
             t3.decode_3wm(bad)
