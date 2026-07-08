@@ -1,11 +1,46 @@
 # Encarta 3-D Virtual Tour Format Notes
 
-Working notes on the on-disk formats used by Encarta's 3-D Virtual Tour
-("3DX3") asset family, built up task-by-task as each reader is implemented.
-See `docs/formats/3dvt-ocx-reference.md` for the ground-truth template names
-and field layouts mined from `ACTX3DX3.OCX`; this document records how those
-templates actually appear in real files, byte-for-byte, as verified by the
-readers in `strata_akc_dump/`.
+Byte-level format spec for the on-disk formats used by Encarta's 3-D Virtual
+Tour ("3DX3") asset family, consolidated from the task-by-task RE notes
+produced while implementing the readers in `strata_akc_dump/`. See
+[`3dvt-ocx-reference.md`](3dvt-ocx-reference.md) for the ground-truth template
+names and field layouts mined statically from `ACTX3DX3.OCX` (strings +
+public DirectX `.x` token spec, no disassembly), and
+[`3dvt-3cl-loader-re.md`](3dvt-3cl-loader-re.md) for the disassembly-level
+trace that pinned down the `.3cl` record grammar (the two documents disagree
+in places because the loader-re doc records the investigation's dead ends —
+this document reflects only the settled, confirmed conclusions).
+
+**Summary.** A tour is a set of `.EIT` containers, each holding one
+self-contained 3-D Virtual Tour: a DirectX `.x` binary mesh (building/temple
+geometry), a handful of `.3cl` quantized point clouds (statues, rendered as
+colored points, not triangles), a `.3lt` lighting scene (point lights only),
+and `.3sc` plaintext scripts (hotspots + a couple of scale placements). `.3wm`
+(per-tour "world mesh") and `.32d` (2-D overlay/icon layer) exist in the
+corpus and are framed enough to prove byte coverage, but their record bodies
+are **not decoded** and **not consumed** by the emitter — see
+[`## .32d / .3wm`](#32d--3wm) below for exactly what is and isn't known.
+
+**The 7-tours discovery.** `CONTENT/WORLD/7015/` is not one tour — it holds
+**7 sibling `.EIT` containers** (`04257.EIT`, `05285.EIT`, `05916.EIT`,
+`05917.EIT`, `05918.EIT`, `05919.EIT`, `05920.EIT`), **each a completely
+different 3-D Virtual Tour**. The `.3lt` per-file node-count table (`## .3lt
+scene graph` below) surfaces all 7 short codes at once: `acr` (Acropolis),
+`abu` (Abu Simbel), `col` (Colosseum), `per` (Persepolis), `rom` (Rome),
+`Azuchi` (Azuchi Castle), and `bea` — six of the seven map cleanly to the
+named tours found in prose elsewhere in the design docs/tests; **`bea` does
+not obviously match any of those six names and its full tour identity is an
+open gap** — flagged here `[I]` rather than guessed, as is the mapping from
+each short code to which of the 7 numeric `.EIT` filenames it lives in
+(only `04257.EIT` is pinned down, below). This spike decodes **only the
+Acropolis tour**, identified as `04257.EIT` because it is the sole container
+whose inner-file list includes `/acr.x` (`_find_acropolis_container` in
+`quarry/tour3d.py` performs this lookup by content, not by numeric ID); the
+other six containers use the same on-disk formats but are not individually
+decoded or validated here. Generalizing beyond the Acropolis (if ever
+desired) is expected to be near-zero additional RE work — same formats,
+same loader — just re-running the same pipeline against a different
+container's inner files.
 
 ## .x usage
 
@@ -240,39 +275,29 @@ report). This establishes the IR convention: a `Mesh` with non-empty
 `vertices` and empty `faces` is a point cloud, with `colors[i]` corresponding
 to `vertices[i]`.
 
-### `.3wm` — "3DX3 World Mesh" (header + prefix framed; body opaque)
+### `.3wm` container framing (header + prefix framed; body opaque)
 
-```text
-offset  size          field
-0       u32           version (3)
-4       6 * float32   bounding box (min x,y,z, max x,y,z)
-28      u32           subobject count
-32      ...           geometry body
-```
+See [`## .32d / .3wm`](#32d--3wm) below for the full byte layout and current
+status. In short: the 32-byte header (version + bounding box + subobject
+count) is framed everywhere, and a minority of files additionally frame a
+leading run of fixed-stride vertex records; the remaining geometry body is
+opaque and not consumed downstream.
 
-The geometry body begins with a run of fixed-stride vertex records
-(`[u32 nVerts][u16 flag=1][u16 stride]` followed by `nVerts*stride` float32),
-which `walk_container` walks and emits as individual `record` chunks only for
-the minority of `.3wm` files that begin with one (e.g. Stair4/5/6/7, Floor2/4,
-level3, acr). For most `.3wm` files, only the 32-byte header is framed; the
-entire remainder is emitted as one opaque `record` chunk (byte-precise
-sub-framing of the delta-coded geometry body is deferred to later tasks).
-
-### `.3lt` — "3DX3 Lit scene" (header framed; body opaque)
+### `.3lt` container framing (header framed; body opaque at the framing layer)
 
 ```text
 offset  size   field
 0       u32    version (3)
 4       u32    node count  (71–299 across the corpus)
-8       ...    scene body: named nodes (_TORCH4, ...), transforms, meshes
+8       ...    scene body: light records (see `## .3lt scene graph` below)
 ```
 
-`.3lt` is the whole-tour scene graph: the node count at offset 4 is small and
-the body is a sequence of named `_`-prefixed nodes with float transforms and
-embedded per-node mesh data (e.g. `acr.3lt` has 187 `_`-prefixed name runs
-spread across the file). The header (8 bytes) is emitted as a `record` chunk
-and the scene body as one opaque `record` chunk; byte-precise per-node framing
-is deferred to the geometry task.
+At the container-framing layer (Task 4, before the record grammar was
+decoded) the header (8 bytes) is emitted as a `record` chunk and the scene
+body as one opaque `record` chunk. Task 6 (below) subsequently decoded the
+body's per-record grammar byte-for-byte — `.3lt` is now fully understood as a
+**lighting-only** scene graph (point lights, not general meshes/transforms);
+see `## .3lt scene graph` for the confirmed record layout.
 
 ### Family dispatch
 
@@ -470,3 +495,79 @@ Sculptures", `_L17` = "Athena Parthenos"). `load.3sc`'s single hotspot
 (`_dot`, no text/anchor) comes from a bare `2D._dot.VISIBLE=0;` visibility
 toggle — grouping still succeeds with all-default fields, demonstrating the
 "missing keys are handled gracefully" requirement.
+
+## .32d / .3wm
+
+Both formats are framed enough to prove byte coverage (Task 4) but their
+record bodies are **not decoded** and **not consumed by the emitter**
+(`quarry/tour3d.build_acropolis` only reads `.x`, `.3cl`, `.3lt`, `.3sc` — see
+`quarry/tour3d.py`). They are documented here for completeness and to be
+explicit about what remains unresolved, per this task's "don't silently omit
+unknowns" requirement.
+
+### `.3wm` — "3DX3 World Mesh" **[C] header / [I] body**
+
+```text
+offset  size          field
+0       u32           version (3)
+4       6 * float32   bounding box (min x,y,z, max x,y,z)
+28      u32           subobject count
+32      ...           geometry body                              [I]
+```
+
+The 32-byte header is confirmed and framed for every `.3wm` in the corpus
+(`walk_container`/`coverage_ok`, Task 4). The geometry body **[I]** begins,
+for a minority of files (e.g. `Stair4`/`5`/`6`/`7`, `Floor2`/`4`, `level3`,
+`acr`), with a run of fixed-stride vertex records shaped
+`[u32 nVerts][u16 flag=1][u16 stride]` followed by `nVerts*stride` float32
+values — `walk_container` walks and frames these as individual `record`
+chunks. For most `.3wm` files (and for the remainder of the body even in the
+files above), the walker cannot find further self-describing structure and
+the byte range is framed as one opaque `record` chunk. Total byte coverage
+is still 100% (every byte is assigned to *some* chunk — see `## Coverage
+results` above), but the opaque chunks' internal structure — believed to be
+a delta-coded face/index token stream, based on the "world mesh" name and
+its role as per-tour building geometry supplementing `acr.x` — is
+**unresolved**. No field within the opaque body (face table, per-subobject
+offsets, material/texture links) has been identified. Decoding it further is
+out of scope for this spike; `acr.x` alone already supplies the full
+Acropolis building mesh (1,542 triangle meshes / 40,777 vertices) used by
+the emitter.
+
+### `.32d` — "3DX3 2-D Layer" **[I] — no reader exists**
+
+There is **no `.32d` reader anywhere in this codebase** (`strata_akc_dump/`
+has no `.32d` parsing code, and `quarry/tour3d.py` never opens a `.32d`
+file). The Acropolis container has exactly 2 `.32d` files, `begin.32d` and
+`lh.32d`; `lh.32d` contains an embedded Windows build-path string
+`...\3DVT\Acropolis\working\3DVTicon.bmp` (confirming the "3DVT" = "3-D
+Virtual Tour" expansion and hinting at an icon-strip association), but
+neither file's binary structure has been parsed. Everything else known about
+`.32d` comes from `ACTX3DX3.OCX` ground truth (`3dvt-ocx-reference.md`) plus
+one orchestration log string, not from decoding real bytes:
+
+- The OCX's file-dialog filter string names it explicitly: `"3DX3 2DLayer
+  (*.32d)|*.32d|All Files (*.*)|*.*||"` — so it is a first-class 3DX3 asset
+  family member, on par with `.3cl`/`.3cm`/`.3sc`.
+- The composite scene-loader log literal (source of the `.3lt` orchestration
+  note above) reads `... .3wm) WALKMAP.LOAD( .3lt) LIGHTS.LOAD( .32d)
+  2D.LOAD(...` — i.e. `.32d` is loaded by a `2D.LOAD(...)` call that fires
+  *after* `.3wm` (world mesh) and `.3lt` (lights) in the per-tour load
+  sequence.
+- Combined with the OCX's `"3DX3 IconStrip (*.bmp)|*.bmp"` filter string
+  (a sibling dialog entry) and the weak DSL markers `TEXT`/`icon`/`2D` found
+  in `.3sc` (e.g. `2D._H26.icon=6`), the working hypothesis **[I]** is that
+  `.32d` holds 2-D overlay/icon-strip layer definitions — screen-space icons
+  and/or annotation layers composited over the 3-D viewport, referenced by
+  the `2D._<id>.*` hotspot keys already decoded from `.3sc` (`## .3sc DSL`
+  above). This is a naming/orchestration-order inference, **not** a decoded
+  byte layout — no magic, header, or record grammar for `.32d` has been
+  determined.
+- No byte-level framing, magic number, or record structure is documented
+  because none has been reverse-engineered. This is intentionally left
+  unresolved rather than guessed at with fabricated offsets.
+
+Both `.3wm` full-body geometry and `.32d` are natural next steps if the
+Acropolis-only scope of this spike is ever extended (e.g. to render tour
+building interiors beyond what `acr.x` covers, or to reproduce the original
+2-D hotspot icon overlay visually).
