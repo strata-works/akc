@@ -347,3 +347,89 @@ def walk_container(data: bytes) -> list[Chunk]:
     if 0 < field < 4096:
         return _walk_3lt(data)
     return _walk_3wm(data)
+
+
+# ---------------------------------------------------------------------------
+# .3sc -- scene/interactivity DSL (Task 7)
+# ---------------------------------------------------------------------------
+#
+# `.3sc` files are quote-padded (0x27 `'`) ASCII text carrying a line-oriented
+# `KEY=value` DSL. Two assignment styles coexist in the corpus:
+#
+#   - Semicolon-terminated, possibly several per physical line (used for
+#     hotspot/label properties in setText.3sc / lhfuncs.3sc):
+#       2D._H26.TEXT=^Coloring the Sculptures^;2D._H26.ANCHORPOINT=0.42,...;
+#   - Bare newline-terminated, one per physical line, with NO trailing `;`
+#     (used for scene setup in statues.3sc / lights.3sc / load.3sc):
+#       3d.n_00statue.cloudscaled=cartidm.3cl,0.88
+#       LIGHTS._TORCH1.FLICKER=.1
+#
+# A regex that only recognizes `;` as the terminator will treat a bare
+# newline-terminated line as having no closing delimiter and greedily
+# consume everything (including several subsequent lines) up to the *next*
+# semicolon anywhere in the file. `_ASSIGN` below terminates a value at
+# whichever comes first: `;` or end-of-line (`\r`, `\n`, or EOF).
+_ASSIGN = re.compile(r"([A-Za-z0-9_.]+)\s*=\s*(\^[^^]*\^|[^;\r\n]*)[;]?")
+
+# statues.3sc: "KEY.CLOUDSCALED=<name>.3cl,<scale>" -- the model->world scale
+# factor applied when placing a `.3cl` point cloud into the scene (see
+# docs/formats/3dvt-format.md; feeds Task 8's `.3cl` placement work).
+_CLOUDSCALED = re.compile(r"\.3cl,")
+
+
+def _strip_padding(data: bytes) -> str:
+    # .3sc files are padded with 0x27 (') bytes around ASCII content.
+    text = data.decode("latin1")
+    return text.replace("'", "")
+
+
+def parse_3sc(data: bytes) -> dict:
+    """Parse a `.3sc` KEY=value DSL blob into hotspots + raw assignments.
+
+    Returns ``{"hotspots": list[ir3d.Hotspot], "raw_assignments":
+    list[tuple[str, str]], "placements": list[dict]}``. ``placements``
+    holds any ``CLOUDSCALED=<file>.3cl,<scale>`` entries found (statues.3sc)
+    -- the model->world scale for a `.3cl` point cloud -- and is empty for
+    files that don't carry any (which is most of them).
+    """
+    text = _strip_padding(data)
+    assignments = [(k, v.strip("^")) for k, v in _ASSIGN.findall(text) if k]
+
+    # Group by hotspot id: keys look like "2D._H26.TEXT", "2D._H26.ANCHORPOINT".
+    groups: dict[str, dict] = {}
+    for key, val in assignments:
+        parts = key.split(".")
+        if len(parts) >= 3 and parts[0].upper() == "2D" and parts[1].startswith("_"):
+            hid = parts[1]  # e.g. _H26
+            leaf = ".".join(parts[2:]).upper()
+            groups.setdefault(hid, {})[leaf] = val
+
+    hotspots = []
+    for hid, props in groups.items():
+        anchor = (0.0, 0.0, 0.0, 0.0)
+        if "ANCHORPOINT" in props:
+            nums = [float(x) for x in props["ANCHORPOINT"].split(",")[:4]]
+            while len(nums) < 4:
+                nums.append(0.0)
+            anchor = tuple(nums)
+        icon = int(props["ICON"]) if props.get("ICON", "").isdigit() else None
+        macros = {k.split(".", 1)[1]: v for k, v in props.items() if k.startswith("MACRO.")}
+        hotspots.append(ir3d.Hotspot(id=hid, text=props.get("TEXT", ""),
+                                      anchor=anchor, icon=icon, macros=macros))
+
+    # Bonus: CLOUDSCALED=<name>.3cl,<scale> placement entries (statues.3sc).
+    placements = []
+    for key, val in assignments:
+        if key.upper().endswith(".CLOUDSCALED") and _CLOUDSCALED.search(val):
+            cloud, _, scale = val.partition(",")
+            try:
+                scale_val = float(scale)
+            except ValueError:
+                continue
+            placements.append({
+                "node": key.rsplit(".", 1)[0],
+                "cloud": cloud.strip(),
+                "scale": scale_val,
+            })
+
+    return {"hotspots": hotspots, "raw_assignments": assignments, "placements": placements}

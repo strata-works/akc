@@ -354,3 +354,119 @@ every file's chunks tile `[0, len)` with zero uncovered bytes. `.3cl` framing
 is genuine and complete; `.3wm`/`.3lt` framing is genuine at the header (and,
 for `.3wm`, the vertex-record prefix) with the remaining geometry body
 classified as opaque `record` data pending the geometry-decode task.
+
+## .3sc DSL
+
+Unlike `.3cl`/`.3wm`/`.3lt`, `.3sc` is **plaintext**, not a binary format —
+parsing it (Task 7) is straightforward DSL parsing, not reverse-engineering.
+Files are padded with runs of the `0x27` (`'`) byte around the ASCII content
+(e.g. `setText.3sc` opens with 33 `'` bytes, then `Athena Parthenos\r\n...`);
+`threedvt._strip_padding` removes every `'` byte before parsing (safe because
+none of the DSL's own values contain a literal apostrophe in the corpus).
+
+`.3sc` carries a line-oriented `KEY=value` assignment DSL. **Two assignment
+styles coexist** in the corpus and a parser must handle both:
+
+- **Semicolon-terminated**, often several per physical line — used for
+  hotspot/label properties (`setText.3sc`, `lhfuncs.3sc`):
+  ```text
+  2D._H26.TEXT=^Coloring the Sculptures^;2D._H26.ANCHORPOINT=0.422562,1.442125,3.977404,183.640060;2D._H26.ANCHORED=1;2D._H26.icon=6;2d._H26.MACRO.MOUSEUP=SCRIPT.EVENT(HotSpotClicked:hotSpotID=701504853);
+  ```
+- **Bare newline-terminated**, one assignment per physical line, **no
+  trailing `;`** — used for scene setup (`statues.3sc`, `lights.3sc`,
+  `load.3sc`):
+  ```text
+  3d.n_00statue.cloudscaled=cartidm.3cl,0.88
+  LIGHTS._TORCH1.FLICKER=.1
+  ```
+  Free-text comment/title lines with no `=` also appear standalone (e.g. a
+  bare `Athena Parthenos` line before a `2D._H26...` group, or `this line
+  loads bronze athena` in `statues.3sc`); these simply don't match the
+  assignment grammar and are ignored.
+
+**Grammar** implemented as `_ASSIGN = re.compile(r"([A-Za-z0-9_.]+)\s*=\s*(\^[^^]*\^|[^;\r\n]*)[;]?")`:
+a dotted `KEY`, `=`, then either a `^...^`-delimited string (may contain
+spaces/punctuation/commas) or a bare run of non-terminator characters,
+terminated by whichever comes first: `;` or end-of-line. **This differs from
+an earlier draft that required a literal `;` terminator** — that version's
+`[^;]*` greedily matched across newlines for the bare-line style, merging a
+`CLOUDSCALED=...` assignment with several unrelated following lines into one
+garbage "value". Terminating at end-of-line as well as `;` fixes this and
+was verified against the real `statues.3sc`/`lights.3sc`/`load.3sc` bytes
+(`tests/test_threedvt_3sc.py::test_statues_3sc_assignments_are_newline_terminated_not_semicolon`).
+
+Key names are matched case-insensitively where it matters (`2D._H26.TEXT` vs.
+`2d._H26.MACRO.MOUSEUP` both appear in the same file for the same hotspot).
+
+**Hotspot grouping.** Keys of the form `2D._<id>.<LEAF>` (case-insensitive on
+the `2D` segment, hotspot id always `_`-prefixed, e.g. `_H26`, `_L17`) are
+grouped by `<id>` into an `ir3d.Hotspot`:
+
+| DSL leaf | `Hotspot` field | notes |
+|---|---|---|
+| `TEXT=^...^` | `text` | label/tooltip string, `^`-delimited |
+| `ANCHORPOINT=x,y,z,angle` | `anchor` | 4 comma-separated floats; hotspots with no `ANCHORPOINT` keep the default `(0.0, 0.0, 0.0, 0.0)` |
+| `ICON=n` / `icon=n` | `icon` | small int (e.g. `6`); `None` if absent/non-numeric |
+| `MACRO.<EVENT>=...` | `macros[<EVENT>]` | e.g. `macros["MOUSEUP"] == "SCRIPT.EVENT(HotSpotClicked:hotSpotID=701504853)"` |
+| `ANCHORED=1` | *(unused)* | present on every anchored hotspot; not carried into the IR (redundant with a non-default `anchor`) |
+
+Keys outside the `2D._<id>.*` shape (e.g. `3D.Cloud05.NOILLUMINATION=1`,
+`3d.n_00statue.sprite=1` in `geo.3sc`/`statues.3sc`) are **not** grouped into
+hotspots — they're scene/object flags, out of scope for `ir3d.Hotspot`, but
+still returned verbatim in `raw_assignments` for later tasks.
+
+`threedvt.parse_3sc(data: bytes) -> dict` returns:
+
+```python
+{
+    "hotspots": list[ir3d.Hotspot],
+    "raw_assignments": list[tuple[str, str]],  # every KEY=value pair, in file order
+    "placements": list[dict],                   # see below; usually []
+}
+```
+
+### Placement/scale bonus: `CLOUDSCALED` in `statues.3sc`
+
+`statues.3sc` (loaded via `SCENE.LOAD(statues.3sc)` from `load.3sc`) contains
+the model→world **scale factor** for `.3cl` point clouds that Task 5b/8 need
+to place statues into the scene, in exactly this shape:
+
+```text
+3d.n_00statue.cloudscaled=cartidm.3cl,0.88
+3d.statue_plan02.cloudscaled=brzath.3cl,.65
+3d.statue_plan04.cloudscaled=nike.3cl,0.35
+```
+
+i.e. `<node>.CLOUDSCALED=<cloud_file>.3cl,<scale>` — the named scene node
+loads the given `.3cl` cloud file and uniformly scales it by `<scale>`
+(floats like `.65`, missing the leading `0`, parse fine with `float()`).
+`parse_3sc` recognizes any `*.CLOUDSCALED=<name>.3cl,<scale>` assignment and
+returns it under `"placements"` as `{"node": ..., "cloud": ..., "scale":
+...}`, e.g. `{"node": "3d.n_00statue", "cloud": "cartidm.3cl", "scale":
+0.88}`. This is the *scale* half of Task 8's model→world placement; the
+node's *position* still comes from elsewhere (`.3wm`/`.3lt` or the `.3sc`
+object's own transform, not yet located) — only the scale factor was
+"trivially evident" here per the Task 7 brief, so nothing further is
+inferred. Every other `.3sc` file in the corpus yields an empty
+`"placements"` list.
+
+### Coverage results
+
+`parse_3sc` was run over every `.3sc` file in tour 7015 without error
+(`tests/test_threedvt_3sc.py::test_parses_all_3sc_files_without_error`):
+
+| file | hotspots | raw_assignments | placements |
+|---|---:|---:|---:|
+| `geo.3sc` | 0 | 133 | 0 |
+| `lhfuncs.3sc` | 62 | 123 | 0 |
+| `lights.3sc` | 0 | 19 | 0 |
+| `load.3sc` | 1 | 35 | 0 |
+| `setText.3sc` | 45 | 187 | 0 |
+| `statues.3sc` | 0 | 44 | 14 |
+
+`setText.3sc`'s 45 hotspots are the per-statue/room labels and clickable
+hotspot markers for the Acropolis tour (e.g. `_H26` = "Coloring the
+Sculptures", `_L17` = "Athena Parthenos"). `load.3sc`'s single hotspot
+(`_dot`, no text/anchor) comes from a bare `2D._dot.VISIBLE=0;` visibility
+toggle — grouping still succeeds with all-default fields, demonstrating the
+"missing keys are handled gracefully" requirement.
