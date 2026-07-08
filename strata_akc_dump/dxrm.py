@@ -308,6 +308,12 @@ def _parse_material_list(r: _Reader, m: Mesh, materials_by_name: dict[str, Mater
                 mat = _parse_material_body(r, inst)
                 materials_by_name.setdefault(mat.name, mat)
                 m.materials.append(mat)
+            elif t2 == TOK_OBRACE:
+                # Unrecognized inline sub-record; resync to its CBRACE.
+                _skip_to_cbrace(r)
+            # else: t2 was neither OBRACE nor consumable here — nothing
+            # left to balance (mirrors _parse_top_level_record's handling
+            # of an unexpected non-OBRACE shape).
     _skip_to_cbrace(r)  # close MeshMaterialList
 
 
@@ -334,16 +340,13 @@ def _parse_material_body(r: _Reader, name: str) -> Material:
                 r.p += 16
                 t2 = r.tok()
             if t2 == TOK_OBRACE:
-                depth += 1
                 if ident == "TextureFilename":
                     t3 = r.tok()
                     if t3 == TOK_STRING:
                         mat.texture = r.string()
                     _skip_to_cbrace(r)
-                    depth -= 1
                 else:
                     _skip_to_cbrace(r)
-                    depth -= 1
         elif t == TOK_STRING:
             r.string()
         elif t == TOK_INTEGER:
