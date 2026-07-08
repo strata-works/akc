@@ -283,6 +283,69 @@ is the low DWORD of the `.3wm` bounding-box floats. Unknown/truncated inputs
 (or a version not in `{2,3}`) fall back to a single opaque `record` chunk so
 coverage stays honest.
 
+## .3lt scene graph
+
+Decoded in Task 6 by `threedvt.decode_3lt(data) -> (list[ir3d.Node],
+list[ir3d.Light])`. `.3lt` is the whole-tour **lighting** scene emitted by the
+OCX's `LIGHTS.LOAD(...3lt)` path (the format string `.3lt)` lives at OCX VA
+`0x10115d09`, inside the composite log literal
+`... .3wm) WALKMAP.LOAD( .3lt) LIGHTS.LOAD( .32d) 2D.LOAD(`; the loader
+orchestrator that pushes `LIGHTS.LOAD(` at `0x10044dae` is a high-level scene
+loader, not the per-record parser). The file is:
+
+```text
+offset  size                       field
+0       u32                        version (3)
+4       u32                        node_count  (71-299 across the corpus)
+8       node_count * light record  scene body
+```
+
+Each **light record** is a serialized C++ object (its interior holds embedded
+per-node mesh/geometry and heap-serialized pointer fields that are irrelevant
+to placement — Task 8 links meshes by name). Its stable, self-delimiting
+*tail*, verified byte-for-byte, is:
+
+```text
+off   size      field
+-20   float32   position X
+-16   float32   position Y
+-12   float32   position Z
+-8    float32   range / intensity  (D3D-light Range: ~0.5 torch, ~100-1300
+                                    fill, 10000 sun)
+-4    u8        color R
+-3    u8        color G
+-2    u8        color B
+-1    u8        color A  (always 0xff)
+ 0    char[]    node name, NUL-terminated  (e.g. "_TORCH4", "_SUN", "sun_0",
+                                            "fill_8", "Untitled_3")
+```
+
+(offsets relative to the start of the name string). Records are located by
+their name token — a printable identifier `[A-Za-z_][A-Za-z0-9_ ]{1,63}\x00`
+whose immediately preceding byte is the `0xff` color-alpha — and the four
+float32s + RGBA are read backwards from the name start. This discriminator
+recovers **exactly `node_count` records on every `.3lt` in the corpus**
+(acr=71, abu=128, bea=228, col=299, per=80, rom=105, Azuchi=203 — all equal to
+their header `node_count`), with all positions finite. The `0xff` alpha + a
+finite-position guard reject incidental name-like byte runs inside the embedded
+geometry.
+
+The color semantics confirm these are lights: `_SUN*` records are white
+`(255,255,255)` with a huge range (`rom.3lt` sun range = 10000), `_TORCH*`
+records are warm/dim (`acr.3lt` torch `_TORCH4` = `(1,30,83)`, range 0.53).
+
+**IR mapping.** Every record yields both:
+- an `ir3d.Node(name, transform, mesh=None)` — `transform` is a column-major
+  4x4 with identity basis and `(x, y, z)` in the translation column (the record
+  stores a light *position* + range, not an orientation basis, so rotation/scale
+  are identity); `mesh=None` because `.3lt` is placement-only.
+- an `ir3d.Light(name, kind="point", position=(x,y,z), color=(r,g,b))`.
+
+Lights are cleanly separable — in fact **every** `.3lt` record *is* a light, so
+`len(nodes) == len(lights) == node_count`. The 4th float (range/intensity) and
+alpha are not carried into the IR `Light` (the IR `Light.color` is RGB only);
+they are documented here for completeness.
+
 ### Coverage results
 
 `tests/test_threedvt_framing.py::test_full_byte_coverage` passes for all 45

@@ -25,11 +25,14 @@ diverge immediately after it:
     walkable vertex prefix are emitted as ``record`` chunks; the remaining
     opaque geometry body is emitted as one ``record`` chunk.
 
-``.3lt`` -- "3DX3 Lit scene" (whole-tour scene: named nodes + transforms)
-    Layout: ``[u32 version=3][u32 node_count]`` then a scene body containing
-    named nodes (``_TORCH4`` ...), transforms and embedded mesh data. The
-    header is emitted as a ``record`` chunk and the scene body as one
-    ``record`` chunk (opaque; byte-precise node framing deferred).
+``.3lt`` -- "3DX3 Lit scene" (whole-tour *lighting* scene: named light nodes)
+    Layout: ``[u32 version=3][u32 node_count][node_count * light record]``.
+    Each record's self-delimiting tail is
+    ``[float32 x][float32 y][float32 z][float32 range][u8 R][u8 G][u8 B]
+    [u8 A=0xff][name\\0]``. For container *framing* the header is emitted as a
+    ``record`` chunk and the scene body as one opaque ``record`` chunk; the
+    per-record placement/light data is decoded by :func:`decode_3lt` (see
+    docs/formats/3dvt-format.md ``## .3lt scene graph``).
 
 Chunk ``kind`` is one of ``{"record", "bmp", "zlib", "trailer"}``. The
 corpus contains no genuine embedded zlib streams or BMP images (candidate
@@ -38,6 +41,7 @@ so ``bmp`` / ``zlib`` are supported by the walker but unused in practice.
 """
 from __future__ import annotations
 
+import re
 import struct
 import zlib
 from dataclasses import dataclass
@@ -220,6 +224,84 @@ def decode_3cl(data: bytes) -> list[ir3d.Mesh]:
         off += 16
     mesh = ir3d.Mesh(name="cloud", vertices=vertices, faces=[], colors=colors)
     return [mesh]
+
+
+# .3lt light-record name token: a printable identifier terminated by NUL, whose
+# byte immediately before it is the alpha channel (0xff) of the record's RGBA
+# color. Names are ``_TORCH*``, ``_SUN*``, ``sun_*``, ``fill_*``, ``Untitled_*`` etc.
+_LT_NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_ ]{1,63}\x00")
+
+
+def decode_3lt(data: bytes) -> tuple[list[ir3d.Node], list[ir3d.Light]]:
+    """Decode an Encarta 3DVT ``.3lt`` (LIGHTS.LOAD) scene graph.
+
+    ``.3lt`` is the whole-tour *lighting* scene emitted by the OCX's
+    ``LIGHTS.LOAD(...3lt)`` path. Framing (see docs/formats/3dvt-format.md
+    ``## .3lt scene graph``):
+
+        [u32 version=3][u32 node_count][ node_count * light record ]
+
+    Each light record is a serialized C++ object; its stable, self-delimiting
+    tail is::
+
+        ... [float32 x][float32 y][float32 z][float32 range]
+            [u8 R][u8 G][u8 B][u8 A=0xff][char name ...][\\x00]
+
+    i.e. four float32s (position + D3D-light Range) then a 4-byte RGBA color
+    (alpha always ``0xff``) immediately preceding the NUL-terminated node name.
+    The bytes *between* records are per-node embedded geometry / heap-serialized
+    fields that are not needed for placement (Task 8 links meshes by name), so
+    records are located by their name token: a printable identifier whose
+    preceding byte is the ``0xff`` color-alpha. This yields exactly
+    ``node_count`` records on every ``.3lt`` in the corpus.
+
+    Returns ``(nodes, lights)``:
+      * ``nodes`` -- one :class:`ir3d.Node` per record; ``name`` is the scene
+        node name and ``transform`` is a column-major 4x4 with (x, y, z) placed
+        in the translation column (rotation/scale identity: ``.3lt`` records
+        store a light position + range, not an orientation basis). ``mesh`` is
+        ``None`` (placement only).
+      * ``lights`` -- one :class:`ir3d.Light` per record carrying ``position``
+        (x, y, z), ``color`` (R, G, B 0-255), and ``kind`` ("point").
+    """
+    if len(data) < 8:
+        raise ValueError(".3lt data too small for header")
+    version, node_count = struct.unpack_from("<II", data, 0)
+    if version not in (2, 3):
+        raise ValueError(f"unexpected .3lt version {version} (want 2 or 3)")
+
+    nodes: list[ir3d.Node] = []
+    lights: list[ir3d.Light] = []
+    for m in _LT_NAME.finditer(data):
+        off = m.start()
+        # A genuine record: name preceded by RGBA color whose alpha is 0xff,
+        # which is preceded by four finite float32s (position + range).
+        if off < 20 or data[off - 1] != 0xFF:
+            continue
+        try:
+            x, y, z, rng = struct.unpack_from("<4f", data, off - 20)
+        except struct.error:
+            continue
+        if not all(v == v and abs(v) < 1e9 for v in (x, y, z, rng)):
+            continue  # NaN/Inf or absurd magnitude -> not a real record
+        r, g, b = data[off - 4], data[off - 3], data[off - 2]
+        name = m.group()[:-1].decode("latin-1")
+
+        # Column-major 4x4 translation matrix (identity basis + position column).
+        transform = [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            float(x), float(y), float(z), 1.0,
+        ]
+        nodes.append(ir3d.Node(name=name, transform=transform, mesh=None))
+        lights.append(ir3d.Light(
+            name=name,
+            kind="point",
+            position=(float(x), float(y), float(z)),
+            color=(r, g, b),
+        ))
+    return nodes, lights
 
 
 def walk_container(data: bytes) -> list[Chunk]:
