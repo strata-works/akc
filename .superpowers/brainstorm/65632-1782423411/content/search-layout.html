@@ -1,0 +1,55 @@
+<h2>Search results — pick a layout</h2>
+<p class="subtitle">Powered by the contentless FTS5 index (bm25 ranking). Title comes from the DB; the snippet we generate ourselves from the article XML around the hit. Thumbnails come from the media join (ticon/thumb role). Click your preference.</p>
+
+<div class="options" style="grid-template-columns:1fr;gap:18px">
+
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content" style="width:100%">
+      <h3>Simple ranked list</h3>
+      <p>One column: thumbnail · title · generated snippet · tier badge. Cleanest, least to build.</p>
+      <div class="mockup" style="margin-top:10px">
+        <div class="mock-nav">🔍 <b>napoleon</b> ___________  &nbsp;·&nbsp; 214 results</div>
+        <div class="mock-content" style="min-height:150px">
+          <div style="display:flex;gap:8px;margin-bottom:10px"><span class="placeholder" style="width:48px;height:48px">🖼</span><div><b>Napoleon I</b> <span class="label">DLX</span><br><span style="color:#888;font-size:12px">…emperor of the French, one of the most celebrated figures in <mark>Napoleon</mark>ic history…</span></div></div>
+          <div style="display:flex;gap:8px;margin-bottom:10px"><span class="placeholder" style="width:48px;height:48px">🖼</span><div><b>Napoleonic Wars</b> <span class="label">DLX</span><br><span style="color:#888;font-size:12px">…series of conflicts between <mark>Napoleon</mark>'s France and shifting European coalitions…</span></div></div>
+          <div style="display:flex;gap:8px"><span class="placeholder" style="width:48px;height:48px">🖼</span><div><b>Napoleon III</b> <span class="label">STD</span><br><span style="color:#888;font-size:12px">…first president of the French Second Republic…</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content" style="width:100%">
+      <h3>List + filter rail</h3>
+      <p>Adds a left rail: filter by tier (DLX/STD/STC/Kids) and "has media". Useful with 116k articles, a bit more to build.</p>
+      <div class="mockup" style="margin-top:10px">
+        <div class="mock-nav">🔍 <b>napoleon</b> ___________  &nbsp;·&nbsp; 214 results</div>
+        <div style="display:flex;gap:6px;min-height:150px">
+          <div class="mock-sidebar" style="flex:0 0 120px;font-size:12px"><b>Tier</b><br>☑ Deluxe<br>☑ Standard<br>☐ Kids<br><br><b>Media</b><br>☐ Has image<br>☐ Has audio</div>
+          <div class="mock-content" style="flex:1">
+            <div style="display:flex;gap:8px;margin-bottom:10px"><span class="placeholder" style="width:40px;height:40px">🖼</span><div><b>Napoleon I</b><br><span style="color:#888;font-size:12px">…emperor of the French…</span></div></div>
+            <div style="display:flex;gap:8px"><span class="placeholder" style="width:40px;height:40px">🖼</span><div><b>Napoleonic Wars</b><br><span style="color:#888;font-size:12px">…conflicts with European coalitions…</span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content" style="width:100%">
+      <h3>Results + live preview</h3>
+      <p>Two columns: results left, the selected article previews on the right without leaving search (Encarta-ish). Most "wow", most work.</p>
+      <div class="mockup" style="margin-top:10px">
+        <div class="mock-nav">🔍 <b>napoleon</b> ___________  &nbsp;·&nbsp; 214 results</div>
+        <div style="display:flex;gap:6px;min-height:150px">
+          <div class="mock-sidebar" style="flex:0 0 150px;font-size:12px;background:#e8eef5"><b>▸ Napoleon I</b><br>Napoleonic Wars<br>Napoleon III<br>Josephine</div>
+          <div class="mock-content" style="flex:1"><b style="font-size:14px">Napoleon I</b><br><span style="color:#888;font-size:12px">Emperor of the French (1804–1815)…</span><br>▮▮▮▮▮▮▮▮▮▮<br>▮▮▮▮▮▮▮▮▮▮▮▮<br>▮▮▮▮▮▮▮</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>

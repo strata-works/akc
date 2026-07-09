@@ -1,0 +1,61 @@
+<h2>Home / Browse — pick a landing</h2>
+<p class="subtitle">No subject taxonomy exists in the data, so entry points are: <b>featured</b> (lead: the 8,594 <code>media.group='home'</code> rows may be Encarta's real curated home content — to validate), <b>A–Z title index</b>, <b>search</b>, and <b>random</b>. Click your preference.</p>
+
+<div class="options" style="grid-template-columns:1fr;gap:18px">
+
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content" style="width:100%">
+      <h3>Encarta-style portal (most faithful)</h3>
+      <p>Hero featured article + grid of featured tiles + an A–Z strip + prominent search. Most "this is Encarta's home page", best demo.</p>
+      <div class="mockup" style="margin-top:10px">
+        <div class="mock-nav">⌂ Encarta &nbsp;|&nbsp; 🔍 Search the encyclopedia ________________</div>
+        <div class="mock-content" style="min-height:160px">
+          <div style="display:flex;gap:8px">
+            <div class="placeholder" style="flex:0 0 180px;height:90px">🖼 Featured: <b>The Renaissance</b></div>
+            <div style="flex:1;display:grid;grid-template-columns:1fr 1fr;gap:6px">
+              <div class="placeholder" style="height:42px">🖼 Mars</div><div class="placeholder" style="height:42px">🖼 Mozart</div>
+              <div class="placeholder" style="height:42px">🖼 DNA</div><div class="placeholder" style="height:42px">🖼 Rome</div>
+            </div>
+          </div>
+          <div style="margin-top:10px;font-size:13px;letter-spacing:2px">Browse: A B C D E F G H I J K L M N O P Q R S T U V W X Y Z</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content" style="width:100%">
+      <h3>A–Z index first (archival/utilitarian)</h3>
+      <p>The alphabetical browser is the star: pick a letter → scrollable title list. Small featured strip on top. Reads like a reference work's index.</p>
+      <div class="mockup" style="margin-top:10px">
+        <div class="mock-nav">⌂ Encarta &nbsp;|&nbsp; 🔍 Search ____________</div>
+        <div style="display:flex;gap:6px;min-height:150px">
+          <div class="mock-sidebar" style="flex:0 0 44px;font-size:12px;text-align:center;line-height:1.6"><b>N</b><br>A<br>B<br>C<br>…<br>Z</div>
+          <div class="mock-content" style="flex:1;font-size:13px">Nabokov, Vladimir<br>Nagasaki<br>Namibia<br><b>Napoleon I</b><br>Napoleonic Wars<br>NASA<br>Nashville</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content" style="width:100%">
+      <h3>Discovery / "Surprise me" (casual)</h3>
+      <p>Big search, a featured carousel, a "Random article" button, recently viewed. Minimal structure, playful. Least Encarta-like.</p>
+      <div class="mockup" style="margin-top:10px">
+        <div class="mock-content" style="min-height:150px;text-align:center">
+          <div style="font-size:20px;margin:6px 0">🔍 <b>Search Encarta</b> ________________</div>
+          <button class="mock-button">🎲 Random article</button>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:12px">
+            <div class="placeholder" style="width:90px;height:60px">🖼</div>
+            <div class="placeholder" style="width:90px;height:60px">🖼</div>
+            <div class="placeholder" style="width:90px;height:60px">🖼</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
